@@ -4,9 +4,36 @@ import { SessionManager } from '../../common/storage/SessionManager';
 import { showToast } from '../../common/utils/Toast';
 import { NavigationStore } from '../../common/navigation/NavigationStore';
 
+class ConversationDataSource implements IDataSource {
+  private items: MessageItem[] = [];
+  private listeners: Set<DataChangeListener> = new Set<DataChangeListener>();
+
+  totalCount(): number {
+    return this.items.length;
+  }
+
+  getData(index: number): MessageItem {
+    return this.items[index];
+  }
+
+  registerDataChangeListener(listener: DataChangeListener): void {
+    this.listeners.add(listener);
+  }
+
+  unregisterDataChangeListener(listener: DataChangeListener): void {
+    this.listeners.delete(listener);
+  }
+
+  refresh(items: MessageItem[]): void {
+    this.items = items;
+    this.listeners.forEach((listener: DataChangeListener) => listener.onDataReloaded());
+  }
+}
+
 @Component
 export struct ConversationPage {
-  @State list: MessageItem[] = [];
+  private list: ConversationDataSource = new ConversationDataSource();
+  private currentUserId?: number;
   @State content: string = '';
   @State loading: boolean = true;
   @State displayName: string = '私信';
@@ -35,7 +62,9 @@ export struct ConversationPage {
     }
     this.loading = true;
     try {
-      this.list = await MessageService.conversation(this.targetUserId);
+      const messages: MessageItem[] = await MessageService.conversation(this.targetUserId);
+      this.currentUserId = SessionManager.getUser()?.id;
+      this.list.refresh(messages);
     } catch (err) {
       console.error('load conversation failed', err);
       showToast('加载会话失败');
@@ -58,13 +87,8 @@ export struct ConversationPage {
     }
   }
 
-  private selfId(): number | undefined {
-    return SessionManager.getUser()?.id;
-  }
-
   private isSelfMessage(item: MessageItem): boolean {
-    const currentId = this.selfId();
-    return currentId !== undefined && item.senderId === currentId;
+    return this.currentUserId !== undefined && item.senderId === this.currentUserId;
   }
 
   @Consume('rootNav') rootNav: NavPathStack;
@@ -113,9 +137,9 @@ export struct ConversationPage {
             .height(48)
             .margin({ top: 120 })
         } else {
-          Scroll() {
-            Column() {
-              ForEach(this.list, (item: MessageItem, index: number) => {
+          List() {
+            LazyForEach(this.list, (item: MessageItem) => {
+              ListItem() {
                 Row() {
                   if (this.isSelfMessage(item)) {
                     Blank().flexGrow(1)
@@ -147,10 +171,11 @@ export struct ConversationPage {
                 .width('100%')
                 .padding({ left: 20, right: 20, top: 8, bottom: 8 })
                 .justifyContent(this.isSelfMessage(item) ? FlexAlign.End : FlexAlign.Start)
-              }, (item: MessageItem, index: number) => `${item.id ?? index}`)
-            }
-            .padding({ top: 16, bottom: 20 })
+              }
+            }, (item: MessageItem, index: number) => `${item.id ?? index}`)
           }
+          .contentStartOffset(16)
+          .contentEndOffset(20)
           .layoutWeight(1)
           .scrollBar(BarState.Off)
 
